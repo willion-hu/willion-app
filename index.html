@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Willion Wardrobe Configurator</title>
+<style>
+  :root { color-scheme: light; --ink: #1d1d1f; --mute: #6e6e73; --line: #d2d2d7; --bg: #f5f5f7; --accent: #1d1d1f; --err: #c23b2b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { width: min(400px, calc(100vw - 32px)); background: #fff; border-radius: 18px; padding: 32px 28px; box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 12px 40px rgba(0,0,0,.06); }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -.01em; }
+  p.sub { margin: 0 0 22px; color: var(--mute); font-size: 14px; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 14px 0 6px; }
+  input { width: 100%; font: inherit; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+  input:focus-visible, button:focus-visible { outline: 2px solid #0a66d8; outline-offset: 2px; }
+  button.primary { width: 100%; margin-top: 20px; font: inherit; font-weight: 600; padding: 12px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; cursor: pointer; }
+  button.primary[disabled] { opacity: .55; cursor: default; }
+  button.link { margin-top: 14px; background: none; border: 0; padding: 0; font: inherit; font-size: 14px; color: var(--mute); text-decoration: underline; cursor: pointer; }
+  .msg { margin-top: 14px; font-size: 14px; min-height: 20px; }
+  .msg.err { color: var(--err); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Willion Wardrobe Configurator</h1>
+  <p class="sub" id="sub">Sign in with the account you were invited with.</p>
+  <form id="fLogin" hidden>
+    <label for="email">Email</label><input id="email" type="email" autocomplete="username" required>
+    <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
+    <button class="primary" id="bLogin">Sign in</button>
+    <button class="link" type="button" id="bForgot">Forgot your password?</button>
+  </form>
+  <form id="fSet" hidden>
+    <label for="pw1">New password</label><input id="pw1" type="password" autocomplete="new-password" minlength="10" required>
+    <label for="pw2">Repeat the password</label><input id="pw2" type="password" autocomplete="new-password" minlength="10" required>
+    <button class="primary" id="bSet">Save password and continue</button>
+  </form>
+  <div class="msg" id="msg" role="status" aria-live="polite"></div>
+</main>
+<script>window.__WILLION = {"url":"https://kojidqdhvkuqmiquhzvj.supabase.co","key":"sb_publishable_637dVNB57CAxVvs1cqRS4A_NtVIZ_qp"};</script>
+<script>// Willion client: sign-in and server calls against the project's Supabase, with nothing but fetch.
+// Used by the login page and, inside the app, by the adapter. Config comes from window.__WILLION = { url, key }.
+window.WC = window.WC || (() => {
+  const C = window.__WILLION, LS = 'willion.session';
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(LS) || 'null'); } catch (e) { s = null; }
+  const save = (x) => { s = x; try { if (x) localStorage.setItem(LS, JSON.stringify(x)); else localStorage.removeItem(LS); } catch (e) {} };
+  async function api(path, opt = {}, auth = true) {
+    const h = Object.assign({ apikey: C.key, 'Content-Type': 'application/json' }, opt.headers || {});
+    if (auth) { const t = await token(); if (!t) { const e = new Error('Not signed in'); e.status = 401; throw e; } h.Authorization = 'Bearer ' + t; }
+    const r = await fetch(C.url + path, Object.assign({}, opt, { headers: h }));
+    const txt = await r.text(); let j = null;
+    try { j = txt ? JSON.parse(txt) : null; } catch (e) { j = null; }
+    if (!r.ok) { const e = new Error((j && (j.msg || j.message || j.error_description || j.error)) || ('HTTP ' + r.status)); e.status = r.status; e.body = j; throw e; }
+    return j;
+  }
+  const adopt = (j) => { save({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + (+j.expires_in || 3600) * 1000, user: j.user ? { id: j.user.id, email: j.user.email } : (s && s.user) || null }); return s; };
+  let refreshing = null;
+  async function token() {
+    if (!s) return null;
+    if (s.expires_at - Date.now() > 60000) return s.access_token;
+    if (!refreshing) refreshing = api('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: s.refresh_token }) }, false)
+      .then(adopt).catch((e) => { if (e.status >= 400 && e.status < 500) save(null); throw e; }).finally(() => { refreshing = null; });
+    try { await refreshing; } catch (e) { return null; }
+    return s ? s.access_token : null;
+  }
+  return {
+    get session() { return s; },
+    token,
+    async signIn(email, password) { return adopt(await api('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email, password }) }, false)); },
+    async signOut() { try { await api('/auth/v1/logout', { method: 'POST' }); } catch (e) {} save(null); },
+    // an invitation or password-reset link lands here with the session in the address after '#'
+    async fromHash() {
+      const q = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+      if (q.get('error_description')) { const e = new Error(q.get('error_description')); e.link = true; throw e; }
+      if (!q.get('access_token')) return null;
+      save({ access_token: q.get('access_token'), refresh_token: q.get('refresh_token'), expires_at: Date.now() + (+q.get('expires_in') || 3600) * 1000, user: null });
+      const type = q.get('type');
+      history.replaceState(null, '', location.pathname + location.search);
+      const u = await api('/auth/v1/user');
+      save(Object.assign({}, s, { user: { id: u.id, email: u.email } }));
+      return type || 'signin';
+    },
+    setPassword(password) { return api('/auth/v1/user', { method: 'PUT', body: JSON.stringify({ password }) }); },
+    recover(email, redirectTo) { return api('/auth/v1/recover?redirect_to=' + encodeURIComponent(redirectTo), { method: 'POST', body: JSON.stringify({ email }) }, false); },
+    // table access through the REST API; the database rules decide what comes back
+    rest(table, query = '', opt = {}) { return api('/rest/v1/' + table + (query ? '?' + query : ''), opt); },
+    fn(name, body) { return api('/functions/v1/' + name, { method: 'POST', body: JSON.stringify(body || {}) }); },
+  };
+})();
+</script>
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  const say = (t, err) => { $('msg').textContent = t || ''; $('msg').className = 'msg' + (err ? ' err' : ''); };
+  const show = (which) => { $('fLogin').hidden = which !== 'login'; $('fSet').hidden = which !== 'set'; };
+  async function loadApp() {
+    show(null); $('sub').textContent = 'Loading the configurator…'; say('');
+    try {
+      const r = await WC.fn('app', {});
+      if (!r || !r.html) throw new Error('empty');
+      document.open(); document.write(r.html); document.close();
+    } catch (e) {
+      $('sub').textContent = 'Sign in with the account you were invited with.';
+      if (e.status === 401) { await WC.signOut(); show('login'); say('Please sign in again.', true); }
+      else if (e.status === 403) { show('login'); say(e.body && e.body.error === 'not_ready' ? 'Your account is set up, but the partner page is not open yet. We will let you know.' : 'This account has no access. Ask Willion for an invitation.', true); }
+      else { show('login'); say('The configurator could not be loaded. Check your connection and try again.', true); }
+    }
+  }
+  $('fLogin').addEventListener('submit', async (ev) => {
+    ev.preventDefault(); say(''); $('bLogin').disabled = true;
+    try { await WC.signIn($('email').value.trim(), $('pw').value); $('pw').value = ''; await loadApp(); }
+    catch (e) { say(e.status === 400 ? 'The email or the password is not right.' : e.status === 429 ? 'Too many attempts. Wait a minute and try again.' : 'Sign-in did not work. Try again.', true); }
+    finally { const x = $('bLogin'); if (x) x.disabled = false; }
+  });
+  $('bForgot').addEventListener('click', async () => {
+    const em = $('email').value.trim();
+    if (!em) { say('Enter your email first, then press "Forgot your password?" again.', true); $('email').focus(); return; }
+    try { await WC.recover(em, location.origin + location.pathname); } catch (e) {}
+    say('If this address has an account, a link to set a new password is on its way.');
+  });
+  $('fSet').addEventListener('submit', async (ev) => {
+    ev.preventDefault(); say('');
+    if ($('pw1').value !== $('pw2').value) { say('The two passwords are not the same.', true); return; }
+    $('bSet').disabled = true;
+    try { await WC.setPassword($('pw1').value); $('pw1').value = $('pw2').value = ''; await loadApp(); }
+    catch (e) { say(e.status === 422 ? 'Choose a longer or different password.' : 'The password could not be saved. Open the link from the email again.', true); }
+    finally { const x = $('bSet'); if (x) x.disabled = false; }
+  });
+  let landed = null;
+  try { landed = await WC.fromHash(); } catch (e) { show('login'); say(e.link ? 'This link is no longer valid. Use "Forgot your password?" to get a new one.' : 'The link could not be used. Try signing in.', true); return; }
+  if (landed === 'invite' || landed === 'recovery') { $('sub').textContent = landed === 'invite' ? 'Welcome. Choose a password for your account.' : 'Choose a new password.'; show('set'); $('pw1').focus(); return; }
+  if (WC.session) return loadApp();
+  show('login'); $('email').focus();
+})();
+</script>
+</body>
+</html>
